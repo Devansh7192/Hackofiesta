@@ -1,7 +1,7 @@
 fastapi
 uvicorn
-torch
-transformers
-sentence-transformers
-gdown
+numpy
+requests
+python-dotenv
 pydantic
+gdown
