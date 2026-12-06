@@ -7,3 +7,6 @@ textblob
 joblib
 scikit-learn
 gdown
+python-dotenv
+requests
+pydantic
