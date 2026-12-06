@@ -1,27 +1,28 @@
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-import re
-from textblob import TextBlob
-import requests
 import os
-from dotenv import load_dotenv
+import re
+import requests
 import uvicorn
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
-# Load environment variables
 load_dotenv()
+
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 if not GEMINI_API_KEY:
     raise ValueError("GEMINI_API_KEY environment variable is not set.")
+
+MODEL_NAME = "gemini-3.5-flash-lite"
 GEMINI_ENDPOINT = (
     f"https://generativelanguage.googleapis.com/v1beta/models/"
-    f"gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}"
+    f"{MODEL_NAME}:generateContent?key={GEMINI_API_KEY}"
 )
+
 
 class UserInput(BaseModel):
     comment: str
 
-# Text preprocessing functions
 
 def remove_emojis(text: str) -> str:
     emoji_pattern = re.compile(
@@ -32,16 +33,10 @@ def remove_emojis(text: str) -> str:
         "\U00002702-\U000027B0"
         "\U000024C2-\U0001F251"
         "]+",
-        flags=re.UNICODE
+        flags=re.UNICODE,
     )
-    return emoji_pattern.sub(r'', text)
+    return emoji_pattern.sub("", text)
 
-
-def correct_text(text: str) -> str:
-    blob = TextBlob(text)
-    return str(blob.correct())
-
-# Generate enhanced prompt for Gemini
 
 def generate_specialist_prompt(symptoms: str) -> str:
     return (
@@ -54,23 +49,27 @@ def generate_specialist_prompt(symptoms: str) -> str:
         f"Now, given the symptoms: '{symptoms}', provide the specialist."
     )
 
-# Call to Gemini API
+
 def get_gemini_specialist(symptoms: str) -> str:
     prompt = generate_specialist_prompt(symptoms)
     payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
     headers = {"Content-Type": "application/json"}
-    response = requests.post(GEMINI_ENDPOINT, json=payload, headers=headers)
-    response.raise_for_status()
+    response = requests.post(GEMINI_ENDPOINT, json=payload, headers=headers, timeout=30)
+    if not response.ok:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini API error ({response.status_code}): {response.text}",
+        )
     result = response.json()
     specialist = (
         result.get("candidates", [{}])[0]
-              .get("content", {})
-              .get("parts", [{}])[0]
-              .get("text", "General Physician")
+        .get("content", {})
+        .get("parts", [{}])[0]
+        .get("text", "General Physician")
     ).strip().strip('"')
     return specialist or "General Physician"
 
-# FastAPI setup
+
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
@@ -80,35 +79,32 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 @app.get("/")
 def read_root():
     return {"message": "Welcome to the Specialist Detection API with Gemini!"}
+
 
 @app.post("/predict/")
 async def predict_specialist(user_input: UserInput):
     raw_text = user_input.comment
 
-    # Pre-process override for burnout on raw input
-    if re.search(r'\bburn[- ]?out\b', raw_text, flags=re.IGNORECASE):
-        return {"predicted_specialist": "Psychologist", "confidence_score": 100.0}
+    if re.search(r"\bburn[- ]?out\b", raw_text, flags=re.IGNORECASE):
+        return {"predicted_specialist": "Psychologist"}
 
-    # Apply text cleaning and correction
-    input_text = remove_emojis(raw_text)
-    input_text = correct_text(input_text)
+    input_text = remove_emojis(raw_text).strip()
+    if not input_text:
+        raise HTTPException(status_code=400, detail="Comment cannot be empty.")
 
-    # Use Gemini for all cases
-    try:
-        gemini_specialist = get_gemini_specialist(input_text)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Gemini API error: {e}")
+    gemini_specialist = get_gemini_specialist(input_text)
 
-    # Normalize orthopedics-related responses
-    if re.search(r'orthoped', gemini_specialist, flags=re.IGNORECASE):
+    if re.search(r"orthoped", gemini_specialist, flags=re.IGNORECASE):
         normalized = "Orthopedic"
     else:
         normalized = gemini_specialist
 
-    return {"predicted_specialist": normalized, "confidence_score": 0.0}
+    return {"predicted_specialist": normalized}
+
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=8002)
