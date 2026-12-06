@@ -1,7 +1,7 @@
 fastapi
 uvicorn
 pandas
-faiss-cpu
-sentence-transformers
+numpy
 requests
 python-dotenv
+faiss-cpu
